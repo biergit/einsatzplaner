@@ -99,16 +99,38 @@ build.py       Liest data/ oder test-data/ → generiert dist/Config.js
 | **Dokumentation** | Erläuterung aller Spalten, Funktionen und des Workflows |
 | **Spieler** | Name, Email (optional), Rang, Aufstellungsänderungen melden, Rolle |
 | **Abwesenheiten** | Spieler, Von, Bis, Kommentar |
-| **Saison** | Zentrale Übersicht: jeder Tag eine Zeile, Spieltage mit Gegner/Aufstellung. Abwesende Spieler (✗) sind rot hinterlegt. Die Spieler-Spalten folgen Namen und Reihenfolge des Spieler-Sheets (Sync bei „Aufstellungen generieren"). |
+| **Saison** | Zentrale Übersicht: jeder Tag eine Zeile, Spieltage mit Gegner/Aufstellung. Abwesende Spieler (✗) sind rot hinterlegt. Die Spieler-Spalten werden bei „Neue Halbserie starten“ aus dem aktuellen Spieler-Sheet aufgebaut. |
 | **Änderungslog** | Automatisches Protokoll aller Änderungen (versteckt) |
+
+## Neue Halbserie
+
+Zum Wechsel auf die zweite Saisonhälfte (oder eine neue Saison) gibt es den Menüpunkt **Einsatzplaner → Neue Halbserie starten**:
+
+1. Start- und Enddatum eingeben (`TT.MM.JJJJ`).
+2. Die Vorschau zeigt Zeitraum, Anzahl der Spieler und alle geplanten Abwesenheits-Änderungen.
+3. Nach Bestätigung werden `Saison` und `Abwesenheiten` als versteckte Backups gesichert (`Saison-Backup`, `Abwesenheiten-Backup`).
+4. Das Saison-Sheet wird **komplett leer** für den neuen Zeitraum aufgebaut. Alte Gegner, Aufstellungen, Status und Kommentare werden nicht übernommen.
+5. Die Spieler-Spalten kommen ausschließlich aus dem aktuellen Spieler-Sheet.
+
+Abwesenheits-Regeln:
+
+| Fall | Aktion |
+|------|--------|
+| Spieler steht nicht mehr im Spieler-Sheet | Zeile löschen |
+| Abwesenheit endet vor dem Startdatum | Zeile löschen |
+| Abwesenheit überlappt das Startdatum | Beginn auf Startdatum setzen |
+| Abwesenheit beginnt am/ nach dem Startdatum | unverändert übernehmen |
+
+Während der Aktion werden automatische Änderungs-Mails unterdrückt. Der Vorgang wird im Änderungslog protokolliert.
 
 ## Menü-Funktionen
 
 | Menüpunkt | Beschreibung |
 |-----------|-------------|
-| Sheet neu aufbauen | Löscht alle Sheets und baut sie aus der Konfiguration neu auf. Löst **keine** E-Mail-Benachrichtigungen aus. |
+| Neue Halbserie starten | Fragt Start- und Enddatum ab, sichert Saison + Abwesenheiten als Backup und baut das Saison-Sheet **komplett leer** für den neuen Zeitraum auf. Spieler-Spalten kommen ausschließlich aus dem aktuellen Spieler-Sheet. Abwesenheiten vor dem Start werden gelöscht, überlappende auf den Start gesetzt, Abwesenheiten nicht mehr vorhandener Spieler entfernt. |
+| Sheet aus Konfiguration neu aufbauen | Danger Zone: Löscht alle Sheets und baut sie aus der beim Deploy gespeicherten Konfiguration neu auf. Manuelle Änderungen (Spieler, Ränge, Saison-Zeitraum) gehen verloren. Löst **keine** E-Mail-Benachrichtigungen aus. |
 | Daten exportieren | Beauftragt den Export aller Rohdaten als TSV/JSON per E-Mail (Versand innerhalb einer Minute vom Host-Konto) |
-| Aufstellungen generieren | Füllt leere Aufstellungs-Zellen basierend auf Rang + Verfügbarkeit. Erneuert die Gelb-Markierung (Rang > 4) aus den aktuellen Rängen und synchronisiert die Saison-Spaltennamen mit dem Spieler-Sheet. |
+| Aufstellungen generieren | Füllt leere Aufstellungs-Zellen basierend auf Rang + Verfügbarkeit. Erneuert die Gelb-Markierung (Rang > 4) aus den aktuellen Rängen und synchronisiert die Saison-Spaltennamen mit dem Spieler-Sheet. Prüft vorher, ob die Saison-Spieler-Spalten zum Spieler-Sheet passen; bei Abweichung bitte „Neue Halbserie starten“. |
 | Spieltag-Filter setzen / entfernen | Blendet im Saison-Sheet alle Tage aus, die keine Spieltage sind (bzw. wieder ein) |
 | Finalisieren + Emails senden | Setzt Geplant→Final; die Einsatz-Mails werden innerhalb einer Minute vom Host-Konto versendet |
 | Mail-Versand einrichten | Einmalig vom Host auszuführen: richtet den Minutentakt-Versand ein (siehe „E-Mail-Absender") |
@@ -134,7 +156,7 @@ Alle Mails nutzen einen einheitlichen Anzeigenamen (`<TeamName> Einsatzplaner`) 
 - Neue, nur geplante (nicht finalisierte) Spieltage lösen keine Benachrichtigung aus
 - Der Bearbeiter wird anhand seiner Google-Account-E-Mail identifiziert
 - Änderungen am Dokumentation- und Änderungslog-Sheet lösen keine Benachrichtigung aus
-- Der Neuaufbau des Sheets (Menü → Danger Zone → Sheet neu aufbauen) löst keine Benachrichtigungen aus
+- Der Neuaufbau des Sheets (Menü → Danger Zone → Sheet aus Konfiguration neu aufbauen) löst keine Benachrichtigungen aus
 
 ## Rollen
 

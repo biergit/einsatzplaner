@@ -113,9 +113,16 @@ function buildAbwesenheitenSection(ss: GoogleAppsScript.Spreadsheet.Spreadsheet,
 
 function buildSaisonSection(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, s: ReturnType<typeof emailStyles>): string {
   const sheet = ss.getSheetByName(SHEET_NAMES.SAISON);
-  const playerNames = sheet && sheet.getLastRow() >= 1
-    ? sheet.getRange(1, saisonSpielerCol(0), 1, SHEET_CONFIG.spieler.length).getValues()[0].map(v => String(v || '').trim())
-    : SHEET_CONFIG.spieler.map(p => p.name);
+  let playerCount: number;
+  if (sheet) {
+    playerCount = setSaisonLayoutFromSheet(sheet);
+  } else {
+    setSaisonPlayerCount(SHEET_CONFIG.spieler.length);
+    playerCount = SHEET_CONFIG.spieler.length;
+  }
+  const playerNames = sheet && playerCount > 0
+    ? sheet.getRange(1, saisonSpielerCol(0), 1, playerCount).getValues()[0].map(v => String(v || '').trim())
+    : (sheet ? [] : SHEET_CONFIG.spieler.map(p => p.name));
   const headers = ['Datum', 'Wochentag', 'Gegner', 'Startzeit', 'Heim/Auswärts', ...playerNames, 'Ersatz 1', 'Ersatz 2', 'Ersatz 3', 'Status', 'Kommentar'];
   const rows: string[][] = [];
   if (sheet) {
@@ -142,7 +149,13 @@ function buildSaisonSection(ss: GoogleAppsScript.Spreadsheet.Spreadsheet, s: Ret
 // ─── Einstellungen ─────────────────────────────────────────────────────────
 
 function buildEinstellungenSection(s: ReturnType<typeof emailStyles>): string {
-  const json = JSON.stringify(SHEET_CONFIG.einstellungen, null, 2);
+  const props = PropertiesService.getScriptProperties();
+  const einstellungen = {
+    ...SHEET_CONFIG.einstellungen,
+    saisonBeginn: props.getProperty('HALBSERIE_START') || SHEET_CONFIG.einstellungen.saisonBeginn,
+    saisonEnde: props.getProperty('HALBSERIE_ENDE') || SHEET_CONFIG.einstellungen.saisonEnde,
+  };
+  const json = JSON.stringify(einstellungen, null, 2);
   return `<p style="margin-top:20px;font-weight:bold;font-size:15px">Einstellungen (einstellungen.json)</p>` +
     `<p style="font-weight:bold">JSON (in einstellungen.json einfügen):</p>` +
     `<pre style="font-size:12px;background:#f5f5f5;padding:8px;overflow:auto">${escapeHtml(json)}</pre>`;

@@ -4,6 +4,7 @@ function onOpen(): void {
   const ui = SpreadsheetApp.getUi();
   ui.createMenu('Einsatzplaner')
     .addItem('Aufstellungen generieren', 'menuAufstellungenGenerieren')
+    .addItem('Neue Halbserie starten', 'menuNeueHalbserie')
     .addSeparator()
     .addItem('Finalisieren + Emails senden', 'menuFinalisierenUndSenden')
     .addSeparator()
@@ -16,7 +17,7 @@ function onOpen(): void {
     .addItem('Autorisierung prüfen', 'menuAutorisierungPruefen')
     .addSeparator()
     .addSubMenu(ui.createMenu('Danger Zone')
-      .addItem('Sheet neu aufbauen', 'menuSheetNeuAufbauen'))
+      .addItem('Sheet aus Konfiguration neu aufbauen', 'menuSheetNeuAufbauen'))
     .addToUi();
 
   saveSheetSnapshots(SpreadsheetApp.getActiveSpreadsheet());
@@ -80,8 +81,10 @@ function menuAutorisierungPruefen(): void {
 function menuSheetNeuAufbauen(): void {
   const ui = SpreadsheetApp.getUi();
   const antwort = ui.alert(
-    'Sheet neu aufbauen',
-    'Achtung: Alle bestehenden Daten werden gelöscht!\n\nBist du sicher?',
+    'Sheet aus Konfiguration neu aufbauen',
+    'Achtung: Alle bestehenden Daten werden gelöscht und aus der beim letzten Deploy gespeicherten Konfiguration neu aufgebaut.\n\n' +
+    'Manuell geänderte Spieler, Ränge, Abwesenheiten und der Saison-Zeitraum gehen dabei verloren.\n\n' +
+    'Für eine neue Halbserie bitte "Neue Halbserie starten" verwenden.\n\nBist du sicher?',
     ui.ButtonSet.YES_NO
   );
 
@@ -91,6 +94,8 @@ function menuSheetNeuAufbauen(): void {
     const props = PropertiesService.getScriptProperties();
     props.setProperty('SHEET_BUILDER_RUNNING', 'true');
     props.deleteProperty('SUPPRESS_NOTIFICATION');
+    props.deleteProperty('HALBSERIE_START');
+    props.deleteProperty('HALBSERIE_ENDE');
     buildAllSheets(SHEET_CONFIG);
     SpreadsheetApp.getActiveSpreadsheet().rename(SHEET_CONFIG.einstellungen.sheetTitel);
     saveSheetSnapshots(SpreadsheetApp.getActiveSpreadsheet());
@@ -139,6 +144,94 @@ function menuAufstellungenGenerieren(): void {
   }
 }
 
+function menuNeueHalbserie(): void {
+  const ui = SpreadsheetApp.getUi();
+
+  const startAntwort = ui.prompt('Neue Halbserie', 'Startdatum (TT.MM.JJJJ):', ui.ButtonSet.OK_CANCEL);
+  if (startAntwort.getSelectedButton() !== ui.Button.OK) return;
+  const start = parseHalbserieDatum(startAntwort.getResponseText());
+  if (!start) {
+    ui.alert('Fehler', 'Das Startdatum konnte nicht gelesen werden. Bitte im Format TT.MM.JJJJ eingeben.', ui.ButtonSet.OK);
+    return;
+  }
+
+  const endAntwort = ui.prompt('Neue Halbserie', 'Enddatum (TT.MM.JJJJ):', ui.ButtonSet.OK_CANCEL);
+  if (endAntwort.getSelectedButton() !== ui.Button.OK) return;
+  const ende = parseHalbserieDatum(endAntwort.getResponseText());
+  if (!ende) {
+    ui.alert('Fehler', 'Das Enddatum konnte nicht gelesen werden. Bitte im Format TT.MM.JJJJ eingeben.', ui.ButtonSet.OK);
+    return;
+  }
+
+  if (ende.getTime() < start.getTime()) {
+    ui.alert('Fehler', 'Das Enddatum darf nicht vor dem Startdatum liegen.', ui.ButtonSet.OK);
+    return;
+  }
+
+  const dayCount = Math.floor((ende.getTime() - start.getTime()) / 86400000) + 1;
+  if (dayCount > 370) {
+    ui.alert('Fehler', `Der Zeitraum umfasst ${dayCount} Tage. Bitte einen Zeitraum von höchstens 370 Tagen wählen.`, ui.ButtonSet.OK);
+    return;
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const spielerSheet = ss.getSheetByName(SHEET_NAMES.SPIELER);
+  const abwesenheitenSheet = ss.getSheetByName(SHEET_NAMES.ABWESENHEITEN);
+  if (!spielerSheet || !abwesenheitenSheet) {
+    ui.alert('Fehler', 'Spieler- oder Abwesenheiten-Sheet nicht gefunden.', ui.ButtonSet.OK);
+    return;
+  }
+
+  const roster = readSpieler(spielerSheet);
+  if (roster.length === 0) {
+    ui.alert('Fehler', 'Im Spieler-Sheet ist kein Spieler mit Namen eingetragen.', ui.ButtonSet.OK);
+    return;
+  }
+
+  const plan = planHalbserie(readAbwesenheitRows(abwesenheitenSheet), roster.map(s => s.name), start);
+
+  const abwLines: string[] = [];
+  if (plan.deletedUnknown > 0) abwLines.push(`- ${plan.deletedUnknown} gelöscht (Spieler nicht mehr im Spieler-Sheet)`);
+  if (plan.deletedBeforeStart > 0) abwLines.push(`- ${plan.deletedBeforeStart} gelöscht (vollständig vor dem Start)`);
+  if (plan.adjusted > 0) abwLines.push(`- ${plan.adjusted} angepasst (Beginn auf Startdatum gesetzt)`);
+  if (plan.deletedInvalid > 0) abwLines.push(`- ${plan.deletedInvalid} gelöscht (ungültig/ohne vollständiges Datum)`);
+  abwLines.push(`- ${plan.kept.length} übernommen (ab Startdatum)`);
+
+  const msg =
+    `Zeitraum: ${formatHalbserieDatum(start)} – ${formatHalbserieDatum(ende)} (${dayCount} Tage)\n` +
+    `Spieler aus dem Spieler-Sheet: ${roster.length}\n\n` +
+    `Abwesenheiten:\n${abwLines.join('\n')}\n\n` +
+    `Die bisherige Saison und die Abwesenheiten werden als Backup gesichert.\n` +
+    `Das neue Saison-Sheet startet komplett leer.\n\nFortfahren?`;
+
+  const antwort = ui.alert('Neue Halbserie starten?', msg, ui.ButtonSet.YES_NO);
+  if (antwort !== ui.Button.YES) return;
+
+  try {
+    startNeueHalbserie(start, ende, roster, plan);
+    ui.alert(
+      'Fertig',
+      `Die neue Halbserie ${formatHalbserieDatum(start)} – ${formatHalbserieDatum(ende)} wurde angelegt.\n\n` +
+      `Spieler: ${roster.length}\n` +
+      `Backups: Saison-Backup, Abwesenheiten-Backup`,
+      ui.ButtonSet.OK
+    );
+  } catch (e) {
+    ui.alert('Fehler', `Beim Anlegen der neuen Halbserie ist ein Fehler aufgetreten:\n${e}`, ui.ButtonSet.OK);
+  }
+}
+
+function parseHalbserieDatum(text: string): Date | null {
+  const d = toDate(String(text || '').trim());
+  if (!d) return null;
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function formatHalbserieDatum(d: Date): string {
+  return Utilities.formatDate(d, 'Europe/Berlin', 'dd.MM.yyyy');
+}
+
 function menuFinalisierenUndSenden(): void {
   const ui = SpreadsheetApp.getUi();
   if (!isMailPollerActive()) {
@@ -165,6 +258,7 @@ function menuFinalisierenUndSenden(): void {
     return;
   }
 
+  setSaisonLayoutFromSheet(saisonSheet);
   const lastRow = saisonSheet.getLastRow();
   let count = 0;
   for (let row = 2; row <= lastRow; row++) {

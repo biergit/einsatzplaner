@@ -15,12 +15,15 @@ function generateAufstellungen(): string[] {
   const lastRow = saisonSheet.getLastRow();
   if (lastRow <= 1) return [];
 
-  const warnings: string[] = [];
-  if (allSpieler.length > SHEET_CONFIG.spieler.length) {
-    const extra = allSpieler.slice(SHEET_CONFIG.spieler.length).map(s => s.name).join(', ');
-    warnings.push(`Keine Saison-Spalte für: ${extra}. Bitte die Konfiguration (data/spieler.tsv) erweitern und das Sheet neu aufbauen.`);
+  const layoutPlayerCount = setSaisonLayoutFromSheet(saisonSheet);
+  if (layoutPlayerCount !== allSpieler.length) {
+    throw new Error(
+      `Das Saison-Sheet hat ${layoutPlayerCount} Spieler-Spalten, das Spieler-Sheet enthält ${allSpieler.length} Spieler.\n\n` +
+      `Bitte zuerst "Einsatzplaner → Neue Halbserie starten" ausführen.`
+    );
   }
 
+  const warnings: string[] = [];
   syncSaisonSheet(saisonSheet, abwesenheitenSheet, allSpieler);
 
   const allAbw = buildAbwesenheitenIndex(abwesenheitenSheet);
@@ -44,26 +47,31 @@ function syncSaisonSheet(
   abwesenheitenSheet: GoogleAppsScript.Spreadsheet.Sheet,
   allSpieler: Spieler[]
 ): void {
-  const playerCount = Math.min(allSpieler.length, SHEET_CONFIG.spieler.length);
+  const playerCount = allSpieler.length;
+  const oldNames = readSaisonPlayerNames(saisonSheet);
   const currentNames = allSpieler.slice(0, playerCount).map(s => s.name);
   saisonSheet.getRange(1, saisonSpielerCol(0), 1, playerCount).setValues([currentNames]);
-  renameAbwesenheitenSpieler(abwesenheitenSheet, currentNames);
+  renameAbwesenheitenSpieler(abwesenheitenSheet, oldNames, currentNames);
 }
 
 /**
  * Schreibt Abwesenheitszeilen mit veralteten Spielernamen auf die aktuellen
- * Namen um. Zuordnung positional: Config-Position i → aktuelle Position i.
+ * Namen um. Nur bei unveränderter Kadergröße, damit das Löschen eines Spielers
+ * nicht zu falschen Umbenennungen führt.
  * Einmaliger In-Memory-Durchlauf (keine Kaskaden-Umbenennungen).
  */
 function renameAbwesenheitenSpieler(
   sheet: GoogleAppsScript.Spreadsheet.Sheet,
+  oldNames: string[],
   currentNames: string[]
 ): void {
+  if (oldNames.length !== currentNames.length) return;
+
   const oldToNew = new Map<string, string>();
   for (let i = 0; i < currentNames.length; i++) {
-    const old = SHEET_CONFIG.spieler[i].name;
+    const old = (oldNames[i] || '').trim();
     const neu = currentNames[i];
-    if (old !== neu) oldToNew.set(old, neu);
+    if (old && old !== neu) oldToNew.set(old, neu);
   }
   if (oldToNew.size === 0) return;
 
@@ -92,7 +100,7 @@ function refreshSaisonFormatting(
   sheet: GoogleAppsScript.Spreadsheet.Sheet,
   allSpieler: Spieler[]
 ): void {
-  const spielerMitRang = allSpieler.slice(0, SHEET_CONFIG.spieler.length).map(s => ({
+  const spielerMitRang = allSpieler.slice(0, saisonPlayerCount()).map(s => ({
     name: s.name,
     rang: s.rang,
   }));
@@ -156,7 +164,7 @@ function fillPlayerPresenceFast(
   allAbw: Map<string, Map<string, string>>
 ): void {
   const numRows = dates.length;
-  const playerCount = Math.min(playerNames.length, SHEET_CONFIG.spieler.length);
+  const playerCount = Math.min(playerNames.length, saisonPlayerCount());
 
   for (let pi = 0; pi < playerCount; pi++) {
     const name = playerNames[pi];
@@ -192,7 +200,7 @@ function fillEinsatzartenFast(
   allAbw: Map<string, Map<string, string>>
 ): void {
   const numRows = dates.length;
-  const playerCount = Math.min(allSpieler.length, SHEET_CONFIG.spieler.length);
+  const playerCount = Math.min(allSpieler.length, saisonPlayerCount());
 
   for (let r = 0; r < numRows; r++) {
     const row = r + 2;
@@ -235,21 +243,24 @@ function validateAllRowsFast(
   allSpieler: Spieler[],
   allAbw: Map<string, Map<string, string>>
 ): void {
-  const configPlayerCount = SHEET_CONFIG.spieler.length;
+  const playerCount = saisonPlayerCount();
   const numRows = dates.length;
 
   const gegnerData = sheet.getRange(2, saisonGegnerCol(), numRows, 1).getValues() as string[][];
-  const playerCols = sheet.getRange(2, saisonSpielerCol(0), numRows, configPlayerCount).getValues() as string[][];
+  const playerCols = sheet.getRange(2, saisonSpielerCol(0), numRows, playerCount).getValues() as string[][];
   const ersatzCols = sheet.getRange(2, saisonErsatzCol(0), numRows, 3).getValues();
 
   const validierungValues: string[][] = [];
 
   const spielerList: Spieler[] = [];
-  for (let i = 0; i < configPlayerCount; i++) {
+  for (let i = 0; i < playerCount; i++) {
     const s = allSpieler[i];
+    const fallback = SHEET_CONFIG.spieler[i];
     spielerList.push(s
       ? { name: s.name, email: '', rang: s.rang, aenderungenMelden: false, rolle: '' }
-      : { name: SHEET_CONFIG.spieler[i].name, email: '', rang: SHEET_CONFIG.spieler[i].rang, aenderungenMelden: false, rolle: '' });
+      : fallback
+        ? { name: fallback.name, email: '', rang: fallback.rang, aenderungenMelden: false, rolle: '' }
+        : { name: '', email: '', rang: 99, aenderungenMelden: false, rolle: '' });
   }
 
   for (let r = 0; r < numRows; r++) {
@@ -306,12 +317,13 @@ function readSpieler(sheet: GoogleAppsScript.Spreadsheet.Sheet): Spieler[] {
     let rang = Number(row[COL_SPIELER.Rang - 1]);
     if (isNaN(rang) || rang <= 0) rang = 99;
     const meldenRaw = row[COL_SPIELER.AenderungenMelden - 1];
+    const rolleRaw = String(row[COL_SPIELER.Rolle - 1] || '').trim();
     spieler.push({
       name,
-      email: String(row[COL_SPIELER.Email - 1]),
+      email: String(row[COL_SPIELER.Email - 1] || '').trim(),
       rang,
       aenderungenMelden: meldenRaw === true || String(meldenRaw).toUpperCase() === 'TRUE',
-      rolle: '',
+      rolle: rolleRaw === 'Kapitän' ? 'Kapitän' : '',
     });
   }
   return spieler;

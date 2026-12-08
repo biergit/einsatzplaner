@@ -79,6 +79,7 @@ function onEdit(e: GoogleAppsScript.Events.SheetsOnEdit): void {
   try {
     // Saison: Gegner → Status autom. setzen; Validierung aktualisieren
     if (sheetName === SHEET_NAMES.SAISON && row >= 2) {
+      setSaisonLayoutFromSheet(sheet);
       if (col === saisonGegnerCol()) {
         const newValue = e.value !== undefined ? String(e.value) : '';
         const statusCell = sheet.getRange(row, saisonStatusCol());
@@ -168,8 +169,9 @@ function rebuildAbwesenheitenInSaison(ss: GoogleAppsScript.Spreadsheet.Spreadshe
   if (lastRow <= 1) return;
   const numRows = lastRow - 1;
 
+  const layoutPlayers = setSaisonLayoutFromSheet(saisonSheet);
   const spielerNames = readSpielerNames(ss);
-  const numPlayers = Math.min(spielerNames.length, SHEET_CONFIG.spieler.length);
+  const numPlayers = Math.min(spielerNames.length, layoutPlayers);
   if (numPlayers === 0) return;
 
   const allAbw = buildAbwesenheitenIndex(ss.getSheetByName(SHEET_NAMES.ABWESENHEITEN)!);
@@ -469,8 +471,9 @@ function readSaisonSnapshot(sheet: GoogleAppsScript.Spreadsheet.Sheet | null): S
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
 
+  setSaisonLayoutFromSheet(sheet);
   const numCols = saisonColCount();
-  const numPlayers = SHEET_CONFIG.spieler.length;
+  const numPlayers = saisonPlayerCount();
   const playerNames = readSaisonPlayerNames(sheet);
   const data = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
   const rows: SaisonRowSnapshot[] = [];
@@ -510,14 +513,16 @@ function readSaisonSnapshot(sheet: GoogleAppsScript.Spreadsheet.Sheet | null): S
 
 /** Liest die aktuellen Spielernamen aus der Saison-Kopfzeile (positionsbasiert). */
 function readSaisonPlayerNames(sheet: GoogleAppsScript.Spreadsheet.Sheet): string[] {
-  const numPlayers = SHEET_CONFIG.spieler.length;
+  setSaisonLayoutFromSheet(sheet);
+  const numPlayers = saisonPlayerCount();
+  if (numPlayers <= 0) return [];
   return sheet.getRange(1, saisonSpielerCol(0), 1, numPlayers).getValues()[0]
     .map(v => String(v || '').trim());
 }
 
 /** Name der Spieler-Spalte i im Snapshot (Fallback auf Config-Namen). */
 function saisonPlayerName(row: SaisonRowSnapshot, index: number): string {
-  return (row.playerNames ?? [])[index] || SHEET_CONFIG.spieler[index].name;
+  return (row.playerNames ?? [])[index] || SHEET_CONFIG.spieler[index]?.name || `Spieler ${index + 1}`;
 }
 
 // ─── Debounce-Mechanismus ──────────────────────────────────────────────────
@@ -939,10 +944,11 @@ function diffSaisonRow(oldR: SaisonRowSnapshot, newR: SaisonRowSnapshot): Change
   if (oldR.startzeit !== newR.startzeit) changes.push({ label: 'Startzeit', oldVal: oldR.startzeit, newVal: newR.startzeit });
   if (oldR.heimAuswaerts !== newR.heimAuswaerts) changes.push({ label: 'Ort', oldVal: oldR.heimAuswaerts, newVal: newR.heimAuswaerts });
 
-  for (let pi = 0; pi < SHEET_CONFIG.spieler.length; pi++) {
+  const playerCount = Math.max(oldR.playerAssignments.length, newR.playerAssignments.length);
+  for (let pi = 0; pi < playerCount; pi++) {
     const ov = oldR.playerAssignments[pi];
     const nv = newR.playerAssignments[pi];
-    if (ov !== nv) changes.push({ label: saisonPlayerName(newR, pi), oldVal: ov, newVal: nv });
+    if (ov !== nv) changes.push({ label: saisonPlayerName(newR.playerNames && newR.playerNames.length ? newR : oldR, pi), oldVal: ov, newVal: nv });
   }
 
   for (let ei = 0; ei < 3; ei++) {
@@ -1042,7 +1048,9 @@ function validateAndUpdateSaisonRow(editedRange: GoogleAppsScript.Spreadsheet.Ra
   if (!datum) return;
 
   const allAbw = buildAbwesenheitenIndex(ss.getSheetByName(SHEET_NAMES.ABWESENHEITEN)!);
-  const numPlayers = SHEET_CONFIG.spieler.length;
+  setSaisonLayoutFromSheet(sheet);
+  const numPlayers = saisonPlayerCount();
+  if (numPlayers === 0) return;
   const playerRow = sheet.getRange(row, saisonSpielerCol(0), 1, numPlayers).getValues()[0] as string[];
   const names = readSpielerNames(ss);
   const allSpieler: Spieler[] = [];
@@ -1150,7 +1158,7 @@ function collectOhneEmailRows(
   for (const r of saisonRows) {
     if (r.status !== 'Final' && r.status !== 'Geplant') continue;
     const spieltag = `${r.datum} — ${r.gegner}`;
-    const playerNames = r.playerNames ?? SHEET_CONFIG.spieler.map(s => s.name);
+    const playerNames = r.playerNames ?? [];
     for (let pi = 0; pi < playerNames.length; pi++) {
       const name = playerNames[pi];
       if (!ohneEmailNamen.has(name)) continue;
@@ -1252,10 +1260,10 @@ function sendChangeNotification(
   // Betroffene Spieler aus dem Saison-Diff und aus Abwesenheits-Reverts ermitteln
   const affectedNames = new Set<string>();
   if (saisonDiffs) {
-    const configNames = SHEET_CONFIG.spieler.map(s => s.name);
     for (const mod of saisonDiffs.modified) {
+      const rowNames = mod.newRow.playerNames ?? mod.oldRow.playerNames ?? [];
       for (const c of mod.changedCells) {
-        if (configNames.includes(c.label) || (mod.newRow.playerNames ?? []).includes(c.label)) {
+        if (rowNames.includes(c.label)) {
           affectedNames.add(c.label);
         }
       }
@@ -1396,7 +1404,7 @@ function buildColumnListFromRow(row: SaisonRowSnapshot): { label: string; oldVal
   if (row.heimAuswaerts) cols.push({ label: 'Ort', oldVal: '', newVal: row.heimAuswaerts });
   for (let pi = 0; pi < row.playerAssignments.length; pi++) {
     const v = row.playerAssignments[pi];
-    if (v && !v.startsWith('✗')) cols.push({ label: SHEET_CONFIG.spieler[pi].name, oldVal: '', newVal: v });
+    if (v && !v.startsWith('✗')) cols.push({ label: saisonPlayerName(row, pi), oldVal: '', newVal: v });
   }
   for (let ei = 0; ei < 3; ei++) {
     const v = row.ersatz[ei];
@@ -1413,10 +1421,11 @@ function buildFullColumnList(oldR: SaisonRowSnapshot, newR: SaisonRowSnapshot, c
   cols.push({ label: 'Gegner', oldVal: oldR.gegner, newVal: newR.gegner });
   if (oldR.startzeit || newR.startzeit) cols.push({ label: 'Startzeit', oldVal: oldR.startzeit, newVal: newR.startzeit });
   cols.push({ label: 'Ort', oldVal: oldR.heimAuswaerts, newVal: newR.heimAuswaerts });
-  for (let pi = 0; pi < SHEET_CONFIG.spieler.length; pi++) {
+  const playerCount = Math.max(oldR.playerAssignments.length, newR.playerAssignments.length);
+  for (let pi = 0; pi < playerCount; pi++) {
     const ov = oldR.playerAssignments[pi];
     const nv = newR.playerAssignments[pi];
-    const name = SHEET_CONFIG.spieler[pi].name;
+    const name = saisonPlayerName(newR.playerNames && newR.playerNames.length ? newR : oldR, pi);
     if (ov && !ov.startsWith('✗') || nv && !nv.startsWith('✗') || changedSet.has(name)) {
       cols.push({ label: name, oldVal: ov, newVal: nv });
     }
@@ -1524,10 +1533,9 @@ function getAenderungenMeldenEmpfaenger(
   const lastRow = spielerSheet.getLastRow();
   if (lastRow <= 1) return [];
 
-  const playersWithAssignments = getPlayersWithAssignments(
-    readSaisonSnapshot(ss.getSheetByName(SHEET_NAMES.SAISON)),
-    SHEET_CONFIG.spieler.map(s => s.name)
-  );
+  const saisonRows = readSaisonSnapshot(ss.getSheetByName(SHEET_NAMES.SAISON));
+  const saisonPlayerNames = saisonRows[0]?.playerNames ?? [];
+  const playersWithAssignments = getPlayersWithAssignments(saisonRows, saisonPlayerNames);
 
   const currentUser = Session.getActiveUser().getEmail();
   const data = spielerSheet.getRange(2, 1, lastRow - 1, COL_SPIELER.Rolle).getValues();

@@ -41,7 +41,7 @@ function buildDokumentationSheet(einstellungen: Einstellungen): GoogleAppsScript
     ['SHEETS IM ÜBERBLICK', '', ''],
     ['Spieler', 'Stammdaten', 'Name, Email, Rang, Aufstellungsänderungen melden, Rolle. Namen und Reihenfolge bestimmen die Saison-Spalten (werden bei "Aufstellungen generieren" synchronisiert).'],
     ['Abwesenheiten', 'Von Spielern gepflegt', 'Spieler, Von, Bis, Kommentar, Validierungsmeldungen. Mehrere überlappende Abwesenheiten (z.B. Urlaub + Verletzung) sind erlaubt — die Kommentare werden mit Komma zusammengefügt: ✗ Urlaub, Verletzung'],
-    ['Saison', 'Zentrale Übersicht, ein Tag pro Zeile', 'Datum, Wochentag, Gegner, Startzeit, Heim/Auswärts, Spieler-Spalten, Ersatz, Status, Kommentar, Validierungsmeldungen'],
+    ['Saison', 'Zentrale Übersicht, ein Tag pro Zeile', 'Datum, Wochentag, Gegner, Startzeit, Heim/Auswärts, Spieler-Spalten, Ersatz, Status, Kommentar, Validierungsmeldungen. Die Spieler-Spalten werden bei "Neue Halbserie starten" aus dem aktuellen Spieler-Sheet aufgebaut.'],
     ['Änderungslog', 'Automatisch (versteckt)', 'Protokolliert alle Änderungen. Snapshot-Diff für Abwesenheiten/Spieler (Cut+Paste wird erkannt). Saison-Änderungen werden zeilenweise (alte Zeile / neue Zeile) protokolliert.'],
     ['', '', ''],
     ['SPIELER-SPALTEN', '', ''],
@@ -62,9 +62,10 @@ function buildDokumentationSheet(einstellungen: Einstellungen): GoogleAppsScript
 
     ['', '', ''],
     ['MENÜ', '', ''],
-    ['Danger Zone → Sheet neu aufbauen', 'Alles löschen und neu bauen', 'Keine E-Mails'],
+    ['Danger Zone → Sheet aus Konfiguration neu aufbauen', 'Alles löschen und aus der Deploy-Konfiguration neu bauen', 'Keine E-Mails. Achtung: Manuelle Änderungen (Spieler, Ränge, Saison-Zeitraum) gehen verloren.'],
     ['Daten exportieren', 'Exportiert alle Rohdaten als TSV/JSON per E-Mail', 'Versand innerhalb einer Minute (Host-Konto)'],
-    ['Aufstellungen generieren', 'Leere Zellen nach Rang + Verfügbarkeit füllen', 'Nicht-Stammspieler (gelb) = Rang > 4 oder Ersatzspieler. Gelbe Markierung wird aus den aktuellen Rängen erneuert. Saison-Spaltennamen werden mit dem Spieler-Sheet synchronisiert (Namen kürzen/ändern ist jederzeit möglich).'],
+    ['Aufstellungen generieren', 'Leere Zellen nach Rang + Verfügbarkeit füllen', 'Nicht-Stammspieler (gelb) = Rang > 4 oder Ersatzspieler. Gelbe Markierung wird aus den aktuellen Rängen erneuert. Saison-Spaltennamen werden mit dem Spieler-Sheet synchronisiert.'],
+    ['Neue Halbserie starten', 'Neuer Zeitraum mit aktuellem Spielerkader', 'Fragt Start- und Enddatum ab. Baut das Saison-Sheet leer neu auf. Abwesenheiten vor dem Start werden gelöscht, überlappende auf den Start gesetzt, Abwesenheiten nicht mehr vorhandener Spieler entfernt. Vorher werden Saison-Backup und Abwesenheiten-Backup angelegt.'],
     ['Spieltag-Filter setzen / entfernen', 'Blendet Nicht-Spieltage im Saison-Sheet aus / ein', ''],
     ['Finalisieren + Emails senden', 'Geplant→Final, HTML-Mails an Spieler + Gesamtspielplan', 'Versand innerhalb einer Minute (Host-Konto)'],
     ['Mail-Versand einrichten', 'Einmalig vom Host des Scripts ausführen', 'Richtet den Minutentakt-Versand ein. Danach kommen Änderungs-, Aufstellungs- und Export-Mails einheitlich vom Host-Konto.'],
@@ -80,7 +81,7 @@ function buildDokumentationSheet(einstellungen: Einstellungen): GoogleAppsScript
   const numCols = 3;
   sheet.getRange(1, 1, rows.length, numCols).setValues(rows);
   sheet.getRange(1, 1, 2, numCols).setFontWeight('bold').setFontSize(14).setBackground('#E8F0FE');
-  for (const r of [4, 10, 14, 26, 35]) {
+  for (const r of [4, 10, 14, 26, 36]) {
     sheet.getRange(r, 1, 1, numCols).setFontWeight('bold').setFontSize(11).setBackground(HEADER_COLOR).setFontColor(HEADER_FONT_COLOR);
   }
   sheet.setFrozenRows(0);
@@ -165,12 +166,26 @@ function buildAbwesenheitenSheet(config: SheetConfig): GoogleAppsScript.Spreadsh
 
 const TAGESNAMEN = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 
-function buildSaisonSheet(config: SheetConfig): GoogleAppsScript.Spreadsheet.Sheet {
+/**
+ * Baut das Saison-Sheet neu auf.
+ * Ohne Overrides wird die Build-Config verwendet (Erstinstallation / Reset).
+ * Für "Neue Halbserie" werden das aktuelle Spieler-Sheet (roster) und der
+ * eingegebene Zeitraum übergeben.
+ */
+function buildSaisonSheet(
+  config: SheetConfig,
+  roster?: Spieler[],
+  beginnOverride?: Date,
+  endeOverride?: Date
+): GoogleAppsScript.Spreadsheet.Sheet {
+  const spieler = roster ?? config.spieler;
+  setSaisonPlayerCount(spieler.length);
+
   const sheet = getOrCreateSheet(SHEET_NAMES.SAISON);
   const numCols = saisonColCount();
 
   const headers: string[] = ['Datum', 'Wochentag', 'Gegner', 'Startzeit', 'Heim / Auswärts'];
-  for (const s of config.spieler) headers.push(s.name);
+  for (const s of spieler) headers.push(s.name);
   headers.push('Ersatzspieler 1', 'Ersatzspieler 2', 'Ersatzspieler 3', 'Status', 'Kommentar', 'Validierungsmeldungen');
 
   sheet.getRange(1, 1, 1, numCols).setValues([headers]); formatHeader(sheet, numCols);
@@ -178,14 +193,14 @@ function buildSaisonSheet(config: SheetConfig): GoogleAppsScript.Spreadsheet.She
   sheet.setColumnWidth(saisonDatumCol(), 100); sheet.setColumnWidth(saisonWochentagCol(), 80);
   sheet.setColumnWidth(saisonGegnerCol(), 200); sheet.setColumnWidth(saisonStartzeitCol(), 80);
   sheet.setColumnWidth(saisonHeimAuswaertsCol(), 100);
-  for (let i = 0; i < config.spieler.length; i++) sheet.setColumnWidth(saisonSpielerCol(i), 130);
+  for (let i = 0; i < spieler.length; i++) sheet.setColumnWidth(saisonSpielerCol(i), 130);
   sheet.setColumnWidth(saisonErsatzCol(0), 150); sheet.setColumnWidth(saisonErsatzCol(1), 150);
   sheet.setColumnWidth(saisonErsatzCol(2), 150);
   sheet.setColumnWidth(saisonStatusCol(), 100); sheet.setColumnWidth(saisonKommentarCol(), 250);
   sheet.setColumnWidth(saisonValidierungCol(), 250);
 
-  const beginn = new Date(config.einstellungen.saisonBeginn); beginn.setHours(0, 0, 0, 0);
-  const ende = new Date(config.einstellungen.saisonEnde); ende.setHours(0, 0, 0, 0);
+  const beginn = new Date(beginnOverride ?? config.einstellungen.saisonBeginn); beginn.setHours(0, 0, 0, 0);
+  const ende = new Date(endeOverride ?? config.einstellungen.saisonEnde); ende.setHours(0, 0, 0, 0);
   const dayCount = Math.floor((ende.getTime() - beginn.getTime()) / 86400000) + 1;
 
   for (let row = 0; row < dayCount; row++) {
@@ -201,7 +216,7 @@ function buildSaisonSheet(config: SheetConfig): GoogleAppsScript.Spreadsheet.She
   sheet.getRange(2, saisonHeimAuswaertsCol(), lastRow - 1, 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(['Heim', 'Auswärts']).setAllowInvalid(true).build());
 
-  for (let i = 0; i < config.spieler.length; i++) {
+  for (let i = 0; i < spieler.length; i++) {
     sheet.getRange(2, saisonSpielerCol(i), lastRow - 1, 1).setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(ALLE_AUFSTELLUNGS_TYPEN).setAllowInvalid(true).build());
   }
@@ -209,7 +224,7 @@ function buildSaisonSheet(config: SheetConfig): GoogleAppsScript.Spreadsheet.She
   sheet.getRange(2, saisonStatusCol(), lastRow - 1, 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(['Geplant', 'Final']).setAllowInvalid(true).build());
 
-  sheet.setConditionalFormatRules(buildSaisonConditionalFormats(sheet, lastRow, config.spieler));
+  sheet.setConditionalFormatRules(buildSaisonConditionalFormats(sheet, lastRow, spieler));
 
   applySpieltagFilter(sheet, config);
 
@@ -276,6 +291,7 @@ function buildSaisonConditionalFormats(
  * Ein vorhandener Filter wird vorher entfernt.
  */
 function applySpieltagFilter(sheet: GoogleAppsScript.Spreadsheet.Sheet, config: SheetConfig): void {
+  setSaisonLayoutFromSheet(sheet);
   const lastRow = Math.max(sheet.getLastRow(), 2);
   const existing = sheet.getFilter();
   if (existing) existing.remove();
@@ -328,7 +344,10 @@ function buildAllSheets(config: SheetConfig): void {
   generateAufstellungen();
 
   const knownNames: ReadonlySet<string> = new Set(Object.values(SHEET_NAMES));
+  const backupNames = new Set(['Saison-Backup', 'Abwesenheiten-Backup']);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  for (const s of ss.getSheets()) { if (!knownNames.has(s.getName())) ss.deleteSheet(s); }
+  for (const s of ss.getSheets()) {
+    if (!knownNames.has(s.getName()) && !backupNames.has(s.getName())) ss.deleteSheet(s);
+  }
   ss.setActiveSheet(ss.getSheetByName(SHEET_NAMES.SAISON)!);
 }

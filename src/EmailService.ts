@@ -23,8 +23,11 @@ function sendEinsatzEmails(): void {
   const allAbw = buildAbwesenheitenIndex(ss.getSheetByName(SHEET_NAMES.ABWESENHEITEN)!);
   const dates = readSaisonDates(saisonSheet, lastRow);
 
-  const numPlayers = spielerNames.length;
-  const allPlayerCols = saisonSheet.getRange(2, saisonSpielerCol(0), lastRow - 1, numPlayers).getValues() as string[][];
+  const layoutPlayers = setSaisonLayoutFromSheet(saisonSheet);
+  const numPlayers = Math.min(spielerNames.length, layoutPlayers);
+  const allPlayerCols = numPlayers > 0
+    ? saisonSheet.getRange(2, saisonSpielerCol(0), lastRow - 1, numPlayers).getValues() as string[][]
+    : [];
 
   const einsaetzeProSpieler: Record<string, EinsatzInfo[]> = {};
   const ohneEmail: { name: string; einsaetze: EinsatzInfo[] }[] = [];
