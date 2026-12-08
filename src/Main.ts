@@ -2,6 +2,9 @@
 
 function onOpen(): void {
   const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
+
   ui.createMenu('Einsatzplaner')
     .addItem('Aufstellungen generieren', 'menuAufstellungenGenerieren')
     .addItem('Neue Halbserie starten', 'menuNeueHalbserie')
@@ -20,12 +23,29 @@ function onOpen(): void {
       .addItem('Sheet aus Konfiguration neu aufbauen', 'menuSheetNeuAufbauen'))
     .addToUi();
 
-  saveSheetSnapshots(SpreadsheetApp.getActiveSpreadsheet());
+  // Nach einem Deployment die Dokumentation einmalig automatisch aktualisieren,
+  // ohne Saison-, Spieler- oder Abwesenheitsdaten anzutasten.
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty('DOKUMENTATION_VERSION') !== DOKUMENTATION_VERSION) {
+      const activeName = ss.getActiveSheet().getName();
+      buildDokumentationSheet(SHEET_CONFIG.einstellungen);
+      const target = ss.getSheetByName(activeName);
+      if (target) ss.setActiveSheet(target);
+      props.setProperty('DOKUMENTATION_VERSION', DOKUMENTATION_VERSION);
+    }
+  } catch (e) {
+    Logger.log(`onOpen: Dokumentation konnte nicht aktualisiert werden — ${e}`);
+  }
+
+  saveSheetSnapshots(ss);
 }
 
 function menuSpieltagFilterSetzen(): void {
   const ui = SpreadsheetApp.getUi();
-  const saisonSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SAISON);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
+  const saisonSheet = ss.getSheetByName(SHEET_NAMES.SAISON);
   if (!saisonSheet) {
     ui.alert('Fehler', 'Saison-Sheet nicht gefunden.', ui.ButtonSet.OK);
     return;
@@ -36,7 +56,9 @@ function menuSpieltagFilterSetzen(): void {
 
 function menuSpieltagFilterEntfernen(): void {
   const ui = SpreadsheetApp.getUi();
-  const saisonSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAMES.SAISON);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
+  const saisonSheet = ss.getSheetByName(SHEET_NAMES.SAISON);
   if (!saisonSheet) {
     ui.alert('Fehler', 'Saison-Sheet nicht gefunden.', ui.ButtonSet.OK);
     return;
@@ -175,10 +197,18 @@ function menuNeueHalbserie(): void {
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
   const spielerSheet = ss.getSheetByName(SHEET_NAMES.SPIELER);
   const abwesenheitenSheet = ss.getSheetByName(SHEET_NAMES.ABWESENHEITEN);
   if (!spielerSheet || !abwesenheitenSheet) {
-    ui.alert('Fehler', 'Spieler- oder Abwesenheiten-Sheet nicht gefunden.', ui.ButtonSet.OK);
+    const vorhanden = ss.getSheets().map(s => `"${s.getName()}"`).join(', ');
+    ui.alert(
+      'Fehler',
+      `Spieler- oder Abwesenheiten-Sheet nicht gefunden.\n\n` +
+      `Vorhandene Sheets: ${vorhanden}\n\n` +
+      `Erwartet: "${SHEET_NAMES.SPIELER}" und "${SHEET_NAMES.ABWESENHEITEN}".`,
+      ui.ButtonSet.OK
+    );
     return;
   }
 
@@ -251,6 +281,7 @@ function menuFinalisierenUndSenden(): void {
   PropertiesService.getScriptProperties().setProperty('SUPPRESS_NOTIFICATION', 'true');
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
   const saisonSheet = ss.getSheetByName(SHEET_NAMES.SAISON);
   if (!saisonSheet) {
     PropertiesService.getScriptProperties().deleteProperty('SUPPRESS_NOTIFICATION');

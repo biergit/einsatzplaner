@@ -7,6 +7,7 @@ function exportAllData(recipientEmail: string): void {
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
   const timestamp = Utilities.formatDate(new Date(), 'Europe/Berlin', 'dd.MM.yyyy HH:mm');
   const s = emailStyles();
   const logo = getEmailLogo();

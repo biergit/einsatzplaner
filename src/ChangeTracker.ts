@@ -658,6 +658,7 @@ function flushPendingChanges(): void {
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
   const logEntries: ChangeEntry[] = [];
   const bearbeiter = pendingEdits.length > 0 ? pendingEdits[0].bearbeiter : 'Unbekannt';
 

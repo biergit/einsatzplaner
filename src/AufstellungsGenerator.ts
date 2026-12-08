@@ -2,6 +2,7 @@
 
 function generateAufstellungen(): string[] {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
   const spielerSheet = ss.getSheetByName(SHEET_NAMES.SPIELER);
   const abwesenheitenSheet = ss.getSheetByName(SHEET_NAMES.ABWESENHEITEN);
   const saisonSheet = ss.getSheetByName(SHEET_NAMES.SAISON);

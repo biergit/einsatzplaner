@@ -102,6 +102,8 @@ build.py       Liest data/ oder test-data/ → generiert dist/Config.js
 | **Saison** | Zentrale Übersicht: jeder Tag eine Zeile, Spieltage mit Gegner/Aufstellung. Abwesende Spieler (✗) sind rot hinterlegt. Die Spieler-Spalten werden bei „Neue Halbserie starten“ aus dem aktuellen Spieler-Sheet aufgebaut. |
 | **Änderungslog** | Automatisches Protokoll aller Änderungen (versteckt) |
 
+Nach einem Deployment wird das Dokumentations-Sheet beim nächsten Öffnen automatisch einmalig neu aufgebaut. Saison-, Spieler- und Abwesenheitsdaten bleiben dabei unverändert.
+
 ## Neue Halbserie
 
 Zum Wechsel auf die zweite Saisonhälfte (oder eine neue Saison) gibt es den Menüpunkt **Einsatzplaner → Neue Halbserie starten**:

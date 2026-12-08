@@ -12,6 +12,7 @@ interface EinsatzInfo {
 
 function sendEinsatzEmails(): void {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureCanonicalSheetNames(ss);
   const saisonSheet = ss.getSheetByName(SHEET_NAMES.SAISON);
   if (!saisonSheet) return;
 

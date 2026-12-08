@@ -8,6 +8,64 @@ const SHEET_NAMES = {
   AENDERUNGSLOG: 'Änderungslog',
 } as const;
 
+/** Bei Änderungen an der Dokumentation erhöhen — löst beim nächsten Öffnen ein Update aus. */
+const DOKUMENTATION_VERSION = '2026-12-08-1';
+
+function normalizeSheetName(name: string): string {
+  return String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Stellt sicher, dass die erwarteten Sheets ihre kanonischen Namen haben.
+ * Reagiert auf Groß-/Kleinschreibung, Leerzeichen und versehentlich
+ * umbenannte Tabs (Erkennung über die Kopfzeile).
+ */
+function ensureCanonicalSheetNames(ss: GoogleAppsScript.Spreadsheet.Spreadsheet): void {
+  const findLoose = (canonical: string): GoogleAppsScript.Spreadsheet.Sheet | null => {
+    const exact = ss.getSheetByName(canonical);
+    if (exact) return exact;
+    const wanted = normalizeSheetName(canonical);
+    return ss.getSheets().find(s => normalizeSheetName(s.getName()) === wanted) || null;
+  };
+
+  const headersOf = (sheet: GoogleAppsScript.Spreadsheet.Sheet): string[] => {
+    const lastCol = Math.max(1, Math.min(sheet.getLastColumn(), 12));
+    return sheet.getRange(1, 1, 1, lastCol).getValues()[0]
+      .map(v => normalizeSheetName(String(v || '')));
+  };
+
+  const findByHeader = (canonical: string): GoogleAppsScript.Spreadsheet.Sheet | null => {
+    const has = (headers: string[], ...required: string[]) =>
+      required.every(r => headers.includes(normalizeSheetName(r)));
+
+    for (const sheet of ss.getSheets()) {
+      const name = sheet.getName();
+      if (name.endsWith('-Backup')) continue;
+      const headers = headersOf(sheet);
+
+      if (canonical === SHEET_NAMES.SPIELER && has(headers, 'Name', 'Email', 'Rang')) return sheet;
+      if (canonical === SHEET_NAMES.ABWESENHEITEN && has(headers, 'Spieler', 'Abwesenheit von', 'Abwesenheit bis')) return sheet;
+      if (canonical === SHEET_NAMES.SAISON && has(headers, 'Datum', 'Wochentag', 'Gegner')) return sheet;
+      if (canonical === SHEET_NAMES.AENDERUNGSLOG && has(headers, 'Zeitstempel', 'Bereich', 'Alter Wert')) return sheet;
+      if (canonical === SHEET_NAMES.DOKUMENTATION && has(headers, 'Einsatzplaner – Dokumentation')) return sheet;
+    }
+    return null;
+  };
+
+  for (const canonical of Object.values(SHEET_NAMES)) {
+    if (ss.getSheetByName(canonical)) continue;
+    const match = findLoose(canonical) || findByHeader(canonical);
+    if (!match) continue;
+    const oldName = match.getName();
+    try {
+      match.setName(canonical);
+      Logger.log(`ensureCanonicalSheetNames: "${oldName}" → "${canonical}"`);
+    } catch (e) {
+      Logger.log(`ensureCanonicalSheetNames: Umbenennen fehlgeschlagen — ${e}`);
+    }
+  }
+}
+
 const HEADER_COLOR = '#4A90D9';
 const HEADER_FONT_COLOR = '#FFFFFF';
 const STATUS_FINAL_COLOR = '#D9EAD3';
