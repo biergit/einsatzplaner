@@ -76,8 +76,17 @@ const ABWESEN_COLOR = '#F4CCCC';
 function getOrCreateSheet(name: string): GoogleAppsScript.Spreadsheet.Sheet {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const existing = ss.getSheetByName(name);
+
+  // Position merken und beim Neuanlegen wiederherstellen, damit ein
+  // Neuaufbau (Dokumentation, Saison, kompletter Reset) die Tab-Reihenfolge
+  // nicht verändert.
+  const previousIndex = existing ? existing.getIndex() : null;
   if (existing) ss.deleteSheet(existing);
-  return ss.insertSheet(name);
+
+  if (previousIndex === null) return ss.insertSheet(name);
+
+  const targetIndex = Math.max(0, Math.min(previousIndex - 1, ss.getSheets().length));
+  return ss.insertSheet(name, targetIndex);
 }
 
 function formatHeader(sheet: GoogleAppsScript.Spreadsheet.Sheet, numCols: number): void {
